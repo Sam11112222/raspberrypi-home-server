@@ -1,0 +1,48 @@
+#!/bin/bash
+# yg - Kodi 音频声道切换工具
+# 用法: yg 交互菜单 / yg 2.0 直接切换 (2.0/2.1/3.0/3.1/4.0/4.1/5.0/5.1/7.0/7.1)
+SETTINGS="/home/sam/.kodi/userdata/guisettings.xml"
+declare -A MAP=( [2.0]=1 [2.1]=2 [3.0]=3 [3.1]=4 [4.0]=5 [4.1]=6 [5.0]=7 [5.1]=8 [7.0]=9 [7.1]=10 )
+current() {
+  local v
+  v=$(grep -oP 'audiooutput.channels"[^>]*>\K[0-9]+' "$SETTINGS" 2>/dev/null)
+  for k in "${!MAP[@]}"; do [ "${MAP[$k]}" = "$v" ] && echo "$k" && return; done
+  echo "未知($v)"
+}
+apply() {
+  local name="$1" val="${MAP[$1]}"
+  [ -z "$val" ] && echo "不支持的声道: $name" && exit 1
+  echo "切换 Kodi 音频声道 -> $name ..."
+  sudo systemctl stop kodi &
+  for i in $(seq 1 15); do
+    [ "$(systemctl is-active kodi)" = "inactive" ] && break
+    sleep 2
+  done
+  if [ "$(systemctl is-active kodi)" != "inactive" ]; then
+    sudo systemctl kill -s SIGKILL kodi 2>/dev/null
+    sleep 2
+  fi
+  python3 - "$val" <<'PYEOF'
+import re, sys
+val = sys.argv[1]
+p = "/home/sam/.kodi/userdata/guisettings.xml"
+s = open(p).read()
+s = re.sub(r'<setting id="audiooutput.channels"[^>]*>[^<]*</setting>', f'<setting id="audiooutput.channels">{val}</setting>', s)
+pt = "true" if int(val) >= 8 else "false"
+s = re.sub(r'<setting id="audiooutput.passthrough"[^>]*>[^<]*</setting>', f'<setting id="audiooutput.passthrough">{pt}</setting>', s)
+open(p, "w").write(s)
+PYEOF
+  sudo systemctl start kodi
+  sleep 3
+  echo "完成: 当前声道 $name, Kodi 已重启 ($(systemctl is-active kodi))"
+}
+if [ -n "$1" ]; then apply "$1"; exit 0; fi
+echo "=== Kodi 音频声道切换 ==="
+echo "当前声道: $(current)"
+echo " 1) 2.0  2) 2.1  3) 5.1  4) 7.1  5) 3.0  6) 4.0  7) 5.0  8) 7.0  0) 退出"
+read -rp "请选择 [0-8]: " choice
+case "$choice" in
+  1) apply 2.0 ;; 2) apply 2.1 ;; 3) apply 5.1 ;; 4) apply 7.1 ;;
+  5) apply 3.0 ;; 6) apply 4.0 ;; 7) apply 5.0 ;; 8) apply 7.0 ;;
+  0) echo "已退出" ;; *) echo "无效选择" ;;
+esac
